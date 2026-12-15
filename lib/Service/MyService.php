@@ -35,6 +35,7 @@ use OCP\IConfig;
 use OCP\UserStatus\IManager as IStatusManager;
 use OCP\UserStatus\IUserStatus;
 use Psr\Log\LoggerInterface;
+use RuntimeException;
 
 class MyService {
     public $statusManager;
@@ -202,7 +203,6 @@ if ($totalSpace !== false) {
 function admingroup(string $uid): array {
     $gids = [];
     try {
-        // Raw SQL Test um QB-Abstraktion zu umgehen
         $sql = "SELECT gid FROM *PREFIX*group_admin WHERE uid = ?";
         $stmt = $this->db->prepare($sql);
         $result = $stmt->execute([$uid]);
@@ -334,7 +334,7 @@ function admingroup(string $uid): array {
         $data = [
             'ram_total' => '0 GB',
             'ram_used' => '0 GB',
-            'ram_free' => '0 GB',
+            'ram_available' => '0 GB',
             'ram_percent' => '0%'
         ];
 
