@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4.7
+
+### Fixed
+- Error in SystemController checking for snap package and virtual machine ([#36](https://github.com/zomtec2311/admincockpit/issues/36)) @j0inty
+- RuntimeException error in MyService
+
 ## 1.4.6
 
 ### Fixed
