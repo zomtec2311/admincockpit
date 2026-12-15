@@ -60,14 +60,14 @@ class SystemController extends Controller {
     private IAppManager $appManager;
 
     public function __construct(
-            string $appName, 
-            IRequest $request, 
-            MyService $myService, 
-            LoggerInterface $logger, 
+            string $appName,
+            IRequest $request,
+            MyService $myService,
+            LoggerInterface $logger,
             IConfig $config,
             IAppManager $appManager,
-            IUserManager $userManager, 
-            IGroupManager $groupManager, 
+            IUserManager $userManager,
+            IGroupManager $groupManager,
             IL10N $l,
             protected VersionCheck $versionCheck,
             protected ServerVersion $serverVersion,
@@ -83,8 +83,8 @@ class SystemController extends Controller {
         $this->l = $l;
     }
 
-    
-    
+
+
     public function storage(): DataResponse {
         try {
             $folder = $this->config->getSystemValue('datadirectory');
@@ -126,8 +126,8 @@ class SystemController extends Controller {
                 'folder44' => -1,
             ], 500);
         }
-    } 
-    
+    }
+
     public function sqlinfo(): DataResponse {
         try {
              $thisdb = $this->config->getSystemValue('dbtype');
@@ -136,7 +136,7 @@ class SystemController extends Controller {
             return new DataResponse([
                 'dbtyp' => $thisdbb['type'],
                 'dbversion' => $thisdbb['version'],
-                'dbsize' => $thisdbb['size'],                                   
+                'dbsize' => $thisdbb['size'],
             ]);
 
         } catch (\Throwable $e) {
@@ -148,8 +148,8 @@ class SystemController extends Controller {
                 'db' => -1,
             ], 500);
         }
-    }    
-    
+    }
+
     public function detectEnvironment() {
         if ($this->isRunningInDocker()) {
             return $this->l->t('docker container');
@@ -180,7 +180,7 @@ class SystemController extends Controller {
         return strpos($cgroupPath, 'docker') !== false || strpos($cgroupPath, 'kubepods') !== false;
     }
 
-    public function isRunningInSnap() {
+    /*public function isRunningInSnap() {
         if ($this->isSnapDaemonRunning()) {
             $output = shell_exec('snap list');
             return strpos($output, 'nextcloud') !== false;
@@ -191,21 +191,103 @@ class SystemController extends Controller {
     public function isSnapDaemonRunning() {
         $output = shell_exec('systemctl is-active snapd');
         return trim($output) === 'active';
+    }*/
+
+    public function isRunningInSnap() {
+        if (!$this->isSnapDaemonRunning()) {
+            return false;
+        }
+
+        $snapPaths = [
+            '/snap/nextcloud',
+            '/var/snap/nextcloud',
+            getenv('SNAP_NAME') === 'nextcloud',
+        ];
+
+        foreach ($snapPaths as $path) {
+            if (is_string($path) && (is_dir($path) || file_exists($path))) {
+                return true;
+            }
+            if ($path === true) {
+                return true;
+            }
+        }
+
+        $snapName = getenv('SNAP_NAME');
+        if ($snapName !== false && stripos($snapName, 'nextcloud') !== false) {
+            return true;
+        }
+
+        return false;
     }
 
-    public function isRunningInLXC() {
+    public function isSnapDaemonRunning() {
+        return file_exists('/run/snapd.socket') || is_dir('/snap');
+    }
+
+    /*public function isRunningInLXC() {
         $cgroupPath = file_get_contents('/proc/self/cgroup');
         return strpos($cgroupPath, 'lxc') !== false || file_exists('/var/lib/lxc');
+    }*/
+
+    public function isRunningInLXC() {
+        $cgroupPath = @file_get_contents('/proc/self/cgroup');
+        return ($cgroupPath !== false && strpos($cgroupPath, 'lxc') !== false) || file_exists('/var/lib/lxc');
     }
 
-    public function isRunningInVM() {
+
+    /*public function isRunningInVM() {
         $virtDetect = shell_exec('systemd-detect-virt');
         return strpos($virtDetect, 'none') === false && !empty($virtDetect);
+    }*/
+
+    public function isRunningInVM() {
+        if (is_readable('/proc/cpuinfo')) {
+            $cpuInfo = file_get_contents('/proc/cpuinfo');
+            if ($cpuInfo !== false && stripos($cpuInfo, 'hypervisor') !== false) {
+                return true;
+            }
+        }
+
+        $dmiFiles = [
+            '/sys/class/dmi/id/product_name',
+            '/sys/class/dmi/id/sys_vendor',
+            '/sys/class/dmi/id/board_vendor',
+            '/sys/devices/virtual/dmi/id/product_name',
+            '/sys/devices/virtual/dmi/id/sys_vendor',
+        ];
+
+        $vmSignatures = [
+            'kvm',
+            'qemu',
+            'vmware',
+            'virtualbox',
+            'vbox',
+            'xen',
+            'microsoft corporation', // Hyper-V
+            'amazon ec2',
+            'google compute engine',
+            'parallels',
+            'bhyve',
+        ];
+
+        foreach ($dmiFiles as $file) {
+            if (is_readable($file)) {
+                $content = strtolower(trim((string)file_get_contents($file)));
+                foreach ($vmSignatures as $signature) {
+                    if ($content !== '' && strpos($content, $signature) !== false) {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
     }
 
     public function isBehindProxy() {
-        if (isset($_SERVER['HTTP_X_FORWARDED_FOR']) || 
-            isset($_SERVER['HTTP_CLIENT_IP']) || 
+        if (isset($_SERVER['HTTP_X_FORWARDED_FOR']) ||
+            isset($_SERVER['HTTP_CLIENT_IP']) ||
             isset($_SERVER['HTTP_X_REAL_IP'])) {
             return true;
         }
@@ -218,10 +300,11 @@ class SystemController extends Controller {
         }
         return 'unknown';
     }
- 
+
     public function systeminfo(): DataResponse {
         try {
             $cpu = $this->myService->getCpuInfo();
+            $cores = max(1, (int)$cpu['cores']);
             $phpinfo = $this->myService->getPhpEnvironmentInfo();
             $diskinfo = $this->myService->getDiskInfo();
             $raminfo = $this->myService->getRAMInfo();
@@ -232,14 +315,14 @@ class SystemController extends Controller {
             if (($updatechannel === null) || $updatechannel === '') {
                 $updatechannel = Server::get(ServerVersion::class)->getChannel();
             }
-            
+
             return new DataResponse([
                 'hostname' => gethostname(),
                 'osname' => PHP_OS . ' ' . php_uname('r') . ' ' . php_uname('m'),
                 'cpu' => ($cpu['model'] ?? 'unknown') . ' (' . ($cpu['cores'] ?? 'unknown') . ' ' .$this->l->t('Threads') . ')' ,
-                'load1' => round(($cpu['load'][0] / $cpu['cores']) * 100, 2),
-                'load5' => round(($cpu['load'][1] / $cpu['cores']) * 100, 2),
-                'load15' => round(($cpu['load'][2] / $cpu['cores']) * 100, 2),
+                'load1'  => round(($cpu['load'][0] / $cores) * 100, 2),
+                'load5'  => round(($cpu['load'][1] / $cores) * 100, 2),
+                'load15' => round(($cpu['load'][2] / $cores) * 100, 2),
                 'php_version' => $phpinfo['php_version'],
                 'memory_limit' => $phpinfo['memory_limit'],
                 'max_upload_size' => $phpinfo['max_upload_size'],
@@ -247,10 +330,10 @@ class SystemController extends Controller {
                 'max_execution_time' => $phpinfo['max_execution_time'],
                 'opcache_freq' => $phpinfo['opcache_freq'],
                 'diskinfo' => $diskinfo,
-                'ram_total' => $raminfo['ram_total'],
-                'ram_used' => $raminfo['ram_used'],
-                'ram_available' => $raminfo['ram_available'],
-                'ram_percent' => $raminfo['ram_percent'],
+                'ram_total' => $raminfo['ram_total'] ?? '0 GB',
+                'ram_used' => $raminfo['ram_used'] ?? '0 GB',
+                'ram_available' => $raminfo['ram_available'] ?? '0 GB',
+                'ram_percent' => $raminfo['ram_percent'] ?? '0%',
                 'webserver' => ($this->isBehindProxy()) ? $this->l->t('%1$s - behind reverse proxy', [$this->getServerType()]) : $this->l->t('%1$s - without reverse proxy', [$this->getServerType()]),
                 'nc_version' => $ncinfo['nc_version'],
                 'nc_installation_type' => $this->detectEnvironment(),
@@ -301,7 +384,7 @@ class SystemController extends Controller {
             ]);
         } catch (\Throwable $e) {
             $this->logger->error(
-                'AdminCockpit: FATAL ERROR or EXCEPTION in DataController->systeminfo: ' . $e->getMessage() . "\n" . $e->getTraceAsString(),
+                'AdminCockpit: FATAL ERROR or EXCEPTION in DataController->widgetinfo: ' . $e->getMessage() . "\n" . $e->getTraceAsString(),
                 ['app' => 'admincockpit']
             );
             return new DataResponse([
@@ -309,7 +392,7 @@ class SystemController extends Controller {
             ], 500);
         }
     }
-    
+
     public function getSystemStatus(): array {
         $currentVersion = \OCP\Util::getVersion();
 		$currentVersionimplode = implode('.', $currentVersion);
@@ -341,7 +424,7 @@ class SystemController extends Controller {
     }
 
     public function getlogfile(): array {
-     
+
         $wtlogfile = $this->config->getSystemValue('logfile');
 		if (!file_exists($wtlogfile)) {
 			$wtlogfile = $this->config->getSystemValue('datadirectory') . '/nextcloud.log';
@@ -360,9 +443,9 @@ class SystemController extends Controller {
             ];
             return $data;
             }
-			
+
 		}
-		
+
 		public function show_filesize($filename, $decimalplaces = 0) {
             $size = filesize($filename);
             $sizes = array('B', 'kB', 'MB', 'GB', 'TB');
@@ -399,6 +482,6 @@ class SystemController extends Controller {
 			}
 		}
 	}
-    
-  
+
+
 }
